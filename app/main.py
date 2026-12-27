@@ -41,6 +41,38 @@ def verify_endpoint(payload: VerificationRequest) -> dict:
     return verify_answer(raw, allow_live=payload.allow_live, ingest=ingested)
 
 
+def _score_summary(raw: str, allow_live: bool | None = None) -> dict:
+    ingested = extract_anything(raw)
+    report = verify_answer(raw, allow_live=allow_live, ingest=ingested)
+    staleness = int(report.get("staleness_index", 0))
+    freshness = max(0, 100 - staleness)
+    status = "fresh" if staleness <= 15 else ("drifting" if staleness <= 45 else "stale")
+    return {
+        "freshness_score": freshness,
+        "staleness_index": staleness,
+        "status": status,
+        "claims_checked": report.get("claims_checked", 0),
+        "stale_count": report.get("summary", {}).get("stale", 0),
+        "evidence_mode": report.get("evidence_mode", "heuristic"),
+    }
+
+
+@app.post("/api/score")
+def score_post_endpoint(payload: VerificationRequest) -> dict:
+    raw = (payload.url or payload.answer or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Answer text is required.")
+    return _score_summary(raw, allow_live=payload.allow_live)
+
+
+@app.get("/api/score")
+def score_get_endpoint(url: str = "", answer: str = "", allow_live: bool | None = None) -> dict:
+    raw = (url or answer).strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Query parameter 'url' or 'answer' is required.")
+    return _score_summary(raw, allow_live=allow_live)
+
+
 @app.post("/api/verify-file")
 async def verify_file_endpoint(
     file: UploadFile = File(...),

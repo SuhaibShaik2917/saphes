@@ -42,6 +42,22 @@ def _normalize_for_matching(text: str) -> str:
 # --------------------------------------------------------------------------- #
 
 _NEEDLE_RE = re.compile(r"\d+(?:\.\d+)+")
+_DATE_RE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"\s+\d{1,2},?\s+\d{4}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    r"\s+\d{4})\b",
+    re.IGNORECASE,
+)
+
+
+def extract_source_date(text: str) -> str | None:
+    """Extract a publication or release date from an evidence snippet if present."""
+    match = _DATE_RE.search(text or "")
+    return match.group(0) if match else None
 
 
 def _snippet_for(content: str, needles: list[str]) -> tuple[str, str | None]:
@@ -63,7 +79,8 @@ def _sources_from(search: EvidenceSearch, needles: list[str] | None = None) -> l
     needles = needles or []
     sources: list[EvidenceSource] = []
     for item in search.results:
-        snippet, match = _snippet_for(item.get("content", ""), needles)
+        content = item.get("content", "")
+        snippet, match = _snippet_for(content, needles)
         sources.append(
             EvidenceSource(
                 name=item["title"],
@@ -71,6 +88,7 @@ def _sources_from(search: EvidenceSearch, needles: list[str] | None = None) -> l
                 snippet=snippet,
                 captured_at=captured,
                 match=match,
+                source_date=extract_source_date(content),
             )
         )
     return sources
@@ -100,6 +118,10 @@ def judge_with_evidence(claim: Claim, search: EvidenceSearch, query: str) -> Cla
         asserted: str | None = None,
         current: str | None = None,
     ) -> ClaimVerdict:
+        if kind == "stale":
+            dated = next((s.source_date for s in sources if s.source_date), None)
+            if dated and "changed around" not in explanation:
+                explanation = f"{explanation} (changed around {dated})."
         return ClaimVerdict(
             claim=claim.text,
             verdict=kind,  # type: ignore[arg-type]

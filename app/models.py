@@ -23,6 +23,7 @@ class EvidenceSource:
     snippet: str
     captured_at: str | None = None
     match: str | None = None
+    source_date: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -32,6 +33,7 @@ class EvidenceSource:
             "snippet": self.snippet,
             "captured_at": self.captured_at,
             "match": self.match,
+            "source_date": self.source_date,
         }
 
 

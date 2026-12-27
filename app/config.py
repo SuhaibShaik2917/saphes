@@ -10,6 +10,8 @@ APP_NAME = "Saphes"
 
 # Optional. Saphes works without any key by using Tavily's keyless access mode.
 BIFROST_API_KEY = os.getenv("BIFROST_API_KEY", "")
+BIFROST_BASE_URL = os.getenv("BIFROST_BASE_URL", "https://api.getbifrost.ai/v1/chat/completions")
+BIFROST_MODEL = os.getenv("BIFROST_MODEL", "gpt-4o-mini")
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 
 APP_ENV = os.getenv("APP_ENV", "development")

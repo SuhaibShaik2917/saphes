@@ -26,6 +26,8 @@ import httpx
 
 from app.config import (
     BIFROST_API_KEY,
+    BIFROST_BASE_URL,
+    BIFROST_MODEL,
     BUNDLED_EVIDENCE,
     CACHE_DIR,
     OFFLINE_MODE,
@@ -58,12 +60,44 @@ def has_external_credentials() -> bool:
 
 
 def extract_claims_via_bifrost(answer: str) -> list[dict[str, Any]] | None:
-    """Hook for an LLM-backed claim extraction layer.
+    """LLM-backed claim extraction via an OpenAI-compatible Bifrost gateway.
 
-    Returns ``None`` so the caller uses the deterministic extractor. Wiring a
-    real gateway here is a single function body - that is the point of the seam.
+    Returns ``None`` when credentials are absent or on any gateway/parse error
+    so the caller seamlessly falls back to the deterministic extractor.
     """
-    if not has_external_credentials():
+    if not has_external_credentials() or OFFLINE_MODE or not answer.strip():
+        return None
+    try:
+        resp = httpx.post(
+            BIFROST_BASE_URL,
+            headers={
+                "Authorization": f"Bearer {BIFROST_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": BIFROST_MODEL,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Extract atomic factual claims as JSON: "
+                            '{"claims": [{"text": "...", "volatility": "low|medium|high", "category": "..."}]}'
+                        ),
+                    },
+                    {"role": "user", "content": answer[:8000]},
+                ],
+            },
+            timeout=TAVILY_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+        parsed = json.loads(content)
+        claims = parsed.get("claims")
+        if isinstance(claims, list) and all(isinstance(c, dict) and c.get("text") for c in claims):
+            return claims
+    except Exception:
         return None
     return None
 
@@ -98,6 +132,33 @@ def _write_cache(query: str, results: list[dict[str, Any]]) -> None:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             json.dump({"query": query, "captured_at": _now(), "results": results}, handle)
+    except OSError:  # pragma: no cover - cache is best-effort
+        pass
+
+
+def _claim_cache_path(claim_text: str) -> str:
+    return os.path.join(CACHE_DIR, "claims", f"{_cache_key(claim_text)}.json")
+
+
+def read_claim_cache(claim_text: str) -> dict[str, Any] | None:
+    """Read a cached verdict payload keyed by normalized claim text."""
+    path = _claim_cache_path(claim_text)
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def write_claim_cache(claim_text: str, verdict_payload: dict[str, Any]) -> None:
+    """Persist a verdict payload keyed by normalized claim text."""
+    path = _claim_cache_path(claim_text)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"claim": claim_text, "cached_at": _now(), "verdict": verdict_payload}, handle)
     except OSError:  # pragma: no cover - cache is best-effort
         pass
 
